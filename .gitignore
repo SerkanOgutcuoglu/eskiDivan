@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.superpowers/
+veri/gazeller/*/kareler/
+veri/gazeller/*/klipler/
+veri/gazeller/*/karakterler/
+veri/gazeller/*/cikti/
+.env
+
