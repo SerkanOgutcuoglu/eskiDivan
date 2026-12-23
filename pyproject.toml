@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "divan"
 version = "0.1.0"
 description = "Eski divan şiirlerini anlam odaklı videoya çeviren üretim zinciri"
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.12"
 dependencies = [
     "pydantic>=2.7",
     "google-genai>=1.0",

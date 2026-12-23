@@ -239,3 +239,12 @@ def test_notebooklar_gecerli_json_ve_yapili():
             assert "GAZEL_ID" in metin
         assert "AIza" not in metin
     assert (PROJE_KOKU / "README.md").is_file()
+
+
+def test_pyproject_colab_python_313_destekler():
+    import tomllib
+
+    veri = tomllib.loads((PROJE_KOKU / "pyproject.toml").read_text(encoding="utf-8"))
+    req = veri["project"]["requires-python"]
+    assert "<3.13" not in req
+    assert ">=3.12" in req
