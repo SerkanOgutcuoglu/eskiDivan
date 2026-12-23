@@ -1,0 +1,12 @@
+id: ornek-gazel
+sair: Fuzûlî
+baslik: Su Kasidesi (İlk İki Beyit)
+donem: 16. yüzyıl Osmanlı
+kaynak: Kenan Akyüz vd., Fuzûlî Divanı (deneme metni)
+beyitler:
+  - id: b01
+    misra1: "Saçma ey göz eşkden gönlümdeki odlara su"
+    misra2: "Kim bu denlü dutuşan odlara kılmaz çâre su"
+  - id: b02
+    misra1: "Âb-gûndur günbed-i devvâr rengi bilmezem"
+    misra2: "Yâ muhît olmış gözümden günbed-i devvâra su"
