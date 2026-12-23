@@ -179,3 +179,40 @@ beyitler:
     havuz = ornek_havuzu(tmp_path, haric="g1")
     assert len(havuz) == 1
     assert havuz[0][0].misra1 == "İkinci gazel mısraı"
+
+
+def test_serh_adimi_mevcut_ve_onayli_serhi_korur(tmp_path: Path):
+    d = tmp_path / "g1"
+    d.mkdir()
+    (d / "gazel.yaml").write_text(
+        """id: g1
+sair: Fuzûlî
+baslik: Su
+donem: 16. yy
+kaynak: X
+beyitler:
+  - id: b01
+    misra1: "Mısra 1"
+    misra2: "Mısra 2"
+  - id: b02
+    misra1: "Mısra 3"
+    misra2: "Mısra 4"
+""",
+        encoding="utf-8",
+    )
+    depo = GazelDeposu(tmp_path, "g1")
+    depo.yaz("serh_zeroshot.json", GazelSerhi.model_validate_json(_serh_json("g1", ["b01", "b02"], tema="Ham")))
+    duzeltilmis = GazelSerhi.model_validate_json(_serh_json("g1", ["b01", "b02"], tema="Revize"))
+    depo.yaz("serh.json", duzeltilmis)
+
+    llm = FakeLLM(yanitlar=[_serh_json("g1", ["b01", "b02"], tema="Yeni")])
+    sonuc = serh_adimi(depo, llm)
+    assert sonuc.tema == "Revize"
+    assert len(llm.cagrilar) == 0
+
+    # Onaylı şerh varsa yeniden=True bile olsa onaylıyı korur
+    onayli = GazelSerhi.model_validate_json(_serh_json("g1", ["b01", "b02"], tema="Onaylı"))
+    depo.yaz("serh_onayli.json", onayli)
+    assert serh_adimi(depo, llm, yeniden=True).tema == "Onaylı"
+    assert depo.oku("serh_onayli.json", GazelSerhi).tema == "Onaylı"
+

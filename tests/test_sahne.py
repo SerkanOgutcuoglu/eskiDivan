@@ -248,3 +248,71 @@ beyitler:
     depo = GazelDeposu(tmp_path, "fuzuli-1")
     with pytest.raises(OnayEksik):
         sahne_adimi(depo, FakeLLM())
+
+
+def test_sahne_adimi_mevcut_ve_onayli_plani_korur(tmp_path: Path):
+    d = tmp_path / "fuzuli-1"
+    d.mkdir()
+    (d / "gazel.yaml").write_text(
+        """id: fuzuli-1
+sair: Fuzûlî
+baslik: Su
+donem: 16. yy
+kaynak: X
+beyitler:
+  - id: b01
+    misra1: "Mısra 1"
+    misra2: "Mısra 2"
+  - id: b02
+    misra1: "Mısra 3"
+    misra2: "Mısra 4"
+""",
+        encoding="utf-8",
+    )
+    depo = GazelDeposu(tmp_path, "fuzuli-1")
+    depo.yaz("serh_onayli.json", _serhi())
+    revize = _gecerli_plan(model="revize-model")
+    depo.yaz("sahne.json", revize)
+
+    llm = FakeLLM(yanitlar=[_gecerli_plan().model_dump_json()])
+    sonuc = sahne_adimi(depo, llm)
+    assert sonuc.model == "revize-model"
+    assert len(llm.cagrilar) == 0
+
+    onayli = _gecerli_plan(model="onayli-model")
+    depo.yaz("sahne_onayli.json", onayli)
+    assert sahne_adimi(depo, llm, yeniden=True).model == "onayli-model"
+
+
+def test_kismi_duzeltme_eksik_cekim_id_sessizce_yutulmaz():
+    g = _gazel()
+    s = _serhi()
+    mevcut = _gecerli_plan(altyazilar=altyazilari_hesapla(g, s))
+    yanlis_id = _gecerli_plan(cekimler=[_cekim("b01-c9", "b01", 6.0)]).model_dump_json()
+    llm = FakeLLM(yanitlar=[yanlis_id, yanlis_id])
+
+    with pytest.raises(UretimHatasi) as exc:
+        sahne_plani_uret(
+            g, s, llm, duzeltmeler={"b01-c2": "Daha karanlık olsun"}, mevcut=mevcut
+        )
+    assert "b01-c2" in str(exc.value)
+    assert len(llm.cagrilar) == 2
+
+
+def test_sahne_cekimleri_gazel_beyit_sirasina_gore_siralanir():
+    g = _gazel()
+    s = _serhi()
+    karisik = _gecerli_plan(
+        cekimler=[
+            _cekim("b02-c2", "b02", 6.0),
+            _cekim("b01-c2", "b01", 6.0),
+            _cekim("b02-c1", "b02", 6.0),
+            _cekim("b01-c1", "b01", 6.0),
+        ]
+    )
+    assert any("sıra" in x.lower() or "ardışık" in x.lower() for x in plani_dogrula(karisik, g))
+
+    llm = FakeLLM(yanitlar=[karisik.model_dump_json()])
+    sonuc = sahne_plani_uret(g, s, llm)
+    assert [c.id for c in sonuc.cekimler] == ["b01-c1", "b01-c2", "b02-c1", "b02-c2"]
+

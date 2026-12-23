@@ -87,3 +87,41 @@ def test_denetim_eksikte_hata_verir(tmp_path: Path):
         klipleri_denetle(depo, plan)
     assert exc.value.eksikler == ["b01-c1", "b01-c2", "b02-c1"]
     assert "b01-c1" in str(exc.value)
+
+
+def test_tam_ad_varken_buyuk_harfli_kopya_ustune_yazmaz(tmp_path: Path, monkeypatch):
+    depo = GazelDeposu(tmp_path, "g1")
+    plan = _plan()
+    klipler = depo.klip_yolu("b01-c1").parent
+    tam = klipler / "b01-c1.mp4"
+    tam.write_bytes(b"yeni-dogru-klip")
+    (klipler / "b01-c2.mp4").write_bytes(b"v2")
+    (klipler / "b02-c1.mp4").write_bytes(b"v3")
+
+    # Linux'ta aynı klasörde hem tam ad hem büyük harfli kopya bulunması durumu
+    sahte_buyuk_cagirildi = []
+
+    class SahteBuyuk:
+        name = "B01-C1.MP4"
+
+        def is_file(self):
+            return True
+
+        def rename(self, hedef):
+            sahte_buyuk_cagirildi.append(hedef)
+
+    gercek_iterdir = Path.iterdir
+
+    def sahte_iterdir(self):
+        if self == klipler:
+            # Tam ad önce, büyük harfli kopya sonra gelse bile tam ad kazanmalı
+            yield from gercek_iterdir(self)
+            yield SahteBuyuk()
+        else:
+            yield from gercek_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", sahte_iterdir)
+    assert eksik_klipler(depo, plan) == []
+    assert sahte_buyuk_cagirildi == []
+    assert tam.read_bytes() == b"yeni-dogru-klip"
+

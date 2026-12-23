@@ -206,3 +206,109 @@ def test_sahne_onayinda_stil_satiri_zorunlu(tmp_path: Path):
     )
     assert sonuc == plan
     assert depo.oku("sahne_onayli.json", SahnePlani) == plan
+
+
+def test_onayli_serh_tekrar_onaylaninca_gecmis_kirlenmez(tmp_path: Path):
+    from divan.store import ZatenVar
+
+    depo, _, _ = _depo_hazirla(tmp_path)
+    kayitlar = [InceKayit(oge_id="b01", onay=True), InceKayit(oge_id="b02", onay=True)]
+    onayla_serh(depo, kayitlar)
+    with pytest.raises(ZatenVar):
+        onayla_serh(depo, kayitlar)
+    gecmis = depo.oku_liste("inceleme_serh.json", InceTuru)
+    assert gecmis is not None and len(gecmis) == 1
+
+    plan = _ornek_plan()
+    depo.yaz("sahne.json", plan)
+    s_kayit = [InceKayit(oge_id="stil", onay=True), InceKayit(oge_id="b01-c1", onay=True)]
+    onayla_sahne(depo, s_kayit)
+    with pytest.raises(ZatenVar):
+        onayla_sahne(depo, s_kayit)
+    s_gecmis = depo.oku_liste("inceleme_sahne.json", InceTuru)
+    assert s_gecmis is not None and len(s_gecmis) == 1
+
+
+def test_satirlari_birlestir_degismeyen_onaylari_korur():
+    from divan.review import satirlari_birlestir
+
+    eski = [
+        BASLIK,
+        ["b01", "m1", "öneri 1", "evet", ""],
+        ["b02", "m2", "eski öneri 2", "hayır", "mecazı düzelt"],
+    ]
+    yeni = [
+        BASLIK,
+        ["b01", "m1", "öneri 1", "", ""],
+        ["b02", "m2", "yeni öneri 2", "", ""],
+    ]
+    birlesik = satirlari_birlestir(yeni, eski)
+    assert birlesik[1][3] == "evet" and birlesik[1][4] == ""
+    assert birlesik[2][3] == "" and birlesik[2][4] == ""
+
+
+def test_tabloya_yaz_hoca_girisini_korur_ve_sadece_worksheet_not_found_yakalar(monkeypatch):
+    import types
+    import sys
+    from divan import sheets
+
+    class SahteWorksheetNotFound(Exception):
+        pass
+
+    class SahteWS:
+        def __init__(self, degerler):
+            self.degerler = list(degerler)
+            self.temizlendi = False
+            self.yazilan = None
+
+        def get_all_values(self):
+            return self.degerler
+
+        def clear(self):
+            self.temizlendi = True
+
+        def update(self, range_name, values):
+            self.yazilan = values
+
+    ws_dolu = SahteWS([BASLIK, ["b01", "m", "o", "evet", ""]])
+
+    class SahteKitap:
+        def __init__(self, mod="dolu"):
+            self.mod = mod
+            self.eklenen = None
+
+        def worksheet(self, ad):
+            if self.mod == "yok":
+                raise SahteWorksheetNotFound(ad)
+            if self.mod == "ag_hatasi":
+                raise ConnectionError("ağ koptu")
+            return ws_dolu
+
+        def add_worksheet(self, title, rows, cols):
+            self.eklenen = SahteWS([])
+            return self.eklenen
+
+    sahte_gspread = types.SimpleNamespace(WorksheetNotFound=SahteWorksheetNotFound)
+    monkeypatch.setitem(sys.modules, "gspread", sahte_gspread)
+
+    # 1. Dolu sekmede ustune_yaz=False ise korur
+    monkeypatch.setattr(sheets, "_istemci", lambda: types.SimpleNamespace(open_by_url=lambda _: SahteKitap("dolu")))
+    with pytest.raises(RuntimeError):
+        sheets.tabloya_yaz("http://sheet", "g1-serh", [BASLIK, ["b01", "m", "o", "", ""]])
+    assert ws_dolu.temizlendi is False
+
+    # 2. ustune_yaz=True ise yazar
+    sheets.tabloya_yaz("http://sheet", "g1-serh", [BASLIK, ["b01", "m", "o", "evet", ""]], ustune_yaz=True)
+    assert ws_dolu.temizlendi is True and ws_dolu.yazilan is not None
+
+    # 3. Ağ hatası yutulmaz, add_worksheet çağrılmaz
+    monkeypatch.setattr(sheets, "_istemci", lambda: types.SimpleNamespace(open_by_url=lambda _: SahteKitap("ag_hatasi")))
+    with pytest.raises(ConnectionError):
+        sheets.tabloya_yaz("http://sheet", "g1-serh", [BASLIK])
+
+    # 4. WorksheetNotFound yakalanır ve yeni sekme açılır
+    kitap_yok = SahteKitap("yok")
+    monkeypatch.setattr(sheets, "_istemci", lambda: types.SimpleNamespace(open_by_url=lambda _: kitap_yok))
+    sheets.tabloya_yaz("http://sheet", "g1-serh", [BASLIK])
+    assert kitap_yok.eklenen is not None and kitap_yok.eklenen.yazilan == [BASLIK]
+

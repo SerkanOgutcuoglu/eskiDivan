@@ -173,7 +173,16 @@ def ornek_havuzu(
     return sonuc
 
 
-def serh_adimi(depo: GazelDeposu, llm: LLM) -> GazelSerhi:
+def serh_adimi(
+    depo: GazelDeposu, llm: LLM, yeniden: bool = False
+) -> GazelSerhi:
+    onayli = depo.oku("serh_onayli.json", GazelSerhi)
+    if onayli is not None:
+        return onayli
+    mevcut = depo.oku("serh.json", GazelSerhi)
+    if mevcut is not None and not yeniden:
+        return mevcut
+
     gazel = depo.gazel()
     zeroshot = depo.oku("serh_zeroshot.json", GazelSerhi)
     if zeroshot is None:

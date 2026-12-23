@@ -42,23 +42,29 @@ def flow_listesi(depo: GazelDeposu, plan: SahnePlani) -> Path:
 
 def eksik_klipler(depo: GazelDeposu, plan: SahnePlani) -> list[str]:
     klipler_dizini = depo.dizin / "klipler"
-    mevcut_harita: dict[str, Path] = {}
+    tam_harita: dict[str, Path] = {}
+    kucuk_harita: dict[str, Path] = {}
     if klipler_dizini.is_dir():
         for p in klipler_dizini.iterdir():
             if p.is_file():
-                mevcut_harita[p.name.lower()] = p
+                tam_harita[p.name] = p
+                kucuk_harita.setdefault(p.name.lower(), p)
 
     eksikler: list[str] = []
     for c in plan.cekimler:
         hedef_ad = f"{c.id}.mp4"
-        mevcut = mevcut_harita.get(hedef_ad.lower())
-        if mevcut is None:
-            eksikler.append(c.id)
-            continue
         hedef_yol = klipler_dizini / hedef_ad
-        if mevcut.name != hedef_ad:
-            mevcut.rename(hedef_yol)
-        if not hedef_yol.exists() or hedef_yol.stat().st_size == 0:
+        if hedef_ad in tam_harita:
+            secilen = tam_harita[hedef_ad]
+        else:
+            secilen = kucuk_harita.get(hedef_ad.lower())
+            if secilen is None:
+                eksikler.append(c.id)
+                continue
+            if secilen.name != hedef_ad:
+                secilen.rename(hedef_yol)
+                secilen = hedef_yol
+        if not secilen.exists() or secilen.stat().st_size == 0:
             eksikler.append(c.id)
     return eksikler
 

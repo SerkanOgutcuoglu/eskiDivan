@@ -70,6 +70,18 @@ def plani_dogrula(plan: SahnePlani, gazel: Gazel) -> list[str]:
                 f"{c.id}: birebir gösterim için politika_gerekcesi boş olamaz"
             )
 
+    beyit_sirasi = {b.id: i for i, b in enumerate(gazel.beyitler)}
+    son_sira = -1
+    for c in plan.cekimler:
+        sira = beyit_sirasi.get(c.beyit_id)
+        if sira is not None:
+            if sira < son_sira:
+                sorunlar.append(
+                    f"{c.id}: çekimler gazelin beyit sırasına uygun ve ardışık değil"
+                )
+                break
+            son_sira = sira
+
     for b in gazel.beyitler:
         cekimler = [c for c in plan.cekimler if c.beyit_id == b.id]
         if not (2 <= len(cekimler) <= 4):
@@ -112,7 +124,8 @@ def _duzeltme_metni(duzeltmeler: dict[str, str], mevcut: SahnePlani | None) -> s
     if not duzeltmeler or mevcut is None:
         return ""
     satirlar = [
-        "Kısmi düzeltme modu: Yalnızca aşağıda belirtilen öğeleri uzman notuna göre yenile.",
+        "Kısmi düzeltme modu: Yalnızca aşağıda belirtilen öğeleri uzman notuna göre yenile. "
+        "Düzeltilen her çekimin `id` ve `beyit_id` alanlarını BİREBİR aynı bırak.",
         f"Mevcut stil: {mevcut.stil.model_dump_json()}",
         f"Mevcut karakterler: {[k.model_dump() for k in mevcut.karakterler]}",
         "Uzman düzeltmeleri:",
@@ -123,14 +136,14 @@ def _duzeltme_metni(duzeltmeler: dict[str, str], mevcut: SahnePlani | None) -> s
             satirlar.append(f"- stil: {not_metni}")
         else:
             eski = cekim_harita.get(oid)
-            ozet = f" (önceki: {eski.gorunen})" if eski else ""
-            satirlar.append(f"- {oid}{ozet}: {not_metni}")
+            ozet = f"\n  Önceki çekim JSON: {eski.model_dump_json()}" if eski else ""
+            satirlar.append(f"- {oid}: {not_metni}{ozet}")
     return "\n".join(satirlar)
 
 
 def _birlestir(
     mevcut: SahnePlani, aday: SahnePlani, duzeltmeler: dict[str, str]
-) -> SahnePlani:
+) -> tuple[SahnePlani, list[str]]:
     stil = aday.stil if "stil" in duzeltmeler else mevcut.stil
     karakterler = (
         aday.karakterler
@@ -138,18 +151,34 @@ def _birlestir(
         else mevcut.karakterler
     )
     aday_cekimler = {c.id: c for c in aday.cekimler}
-    cekim_duzeltmeleri = {k for k in duzeltmeler if k != "stil"}
+    cekim_duzeltmeleri = [k for k in duzeltmeler if k != "stil"]
+    eksik_hedefler = [cid for cid in cekim_duzeltmeleri if cid not in aday_cekimler]
+    cekim_set = set(cekim_duzeltmeleri)
     yeni_cekimler = [
         aday_cekimler[c.id]
-        if (c.id in cekim_duzeltmeleri and c.id in aday_cekimler)
+        if (c.id in cekim_set and c.id in aday_cekimler)
         else c
         for c in mevcut.cekimler
     ]
-    return SahnePlani(
+    plan = SahnePlani(
         gazel_id=mevcut.gazel_id,
         stil=stil,
         karakterler=karakterler,
         cekimler=yeni_cekimler,
+    )
+    sorunlar = (
+        [f"eksik düzeltilen çekimler (kimlikler birebir korunmalı): {', '.join(eksik_hedefler)}"]
+        if eksik_hedefler
+        else []
+    )
+    return plan, sorunlar
+
+
+def _cekimleri_sirala(plan: SahnePlani, gazel: Gazel) -> list:
+    beyit_sirasi = {b.id: i for i, b in enumerate(gazel.beyitler)}
+    return sorted(
+        plan.cekimler,
+        key=lambda c: (beyit_sirasi.get(c.beyit_id, len(beyit_sirasi)), c.id),
     )
 
 
@@ -174,20 +203,21 @@ def sahne_plani_uret(
     son_sorunlar: list[str] = []
     for deneme in range(2):
         aday = llm.json_uret(prompt, SahnePlani, oge_id=gazel.id)
+        ek_sorunlar: list[str] = []
         if kismi and mevcut is not None:
-            birlesik = _birlestir(mevcut, aday, duzeltme_haritasi)
+            birlesik, ek_sorunlar = _birlestir(mevcut, aday, duzeltme_haritasi)
         else:
             birlesik = aday
         tam = SahnePlani(
             gazel_id=gazel.id,
             stil=birlesik.stil,
             karakterler=birlesik.karakterler,
-            cekimler=birlesik.cekimler,
+            cekimler=_cekimleri_sirala(birlesik, gazel),
             altyazilar=altyazilar,
             model=llm.metin_modeli,
             prompt_surumu=PROMPT_SURUMU,
         )
-        sorunlar = plani_dogrula(tam, gazel)
+        sorunlar = ek_sorunlar + plani_dogrula(tam, gazel)
         if not sorunlar:
             return tam
         son_sorunlar = sorunlar
@@ -204,7 +234,16 @@ def sahne_plani_uret(
     )
 
 
-def sahne_adimi(depo: GazelDeposu, llm: LLM) -> SahnePlani:
+def sahne_adimi(
+    depo: GazelDeposu, llm: LLM, yeniden: bool = False
+) -> SahnePlani:
+    onayli = depo.oku("sahne_onayli.json", SahnePlani)
+    if onayli is not None:
+        return onayli
+    mevcut = depo.oku("sahne.json", SahnePlani)
+    if mevcut is not None and not yeniden:
+        return mevcut
+
     serhi_onayli = depo.oku("serh_onayli.json", GazelSerhi)
     if serhi_onayli is None:
         raise OnayEksik(

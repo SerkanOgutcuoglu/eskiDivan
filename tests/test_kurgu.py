@@ -94,9 +94,12 @@ def test_normalize_komutu_cozunurluk_fps(tmp_path: Path):
 
 def test_birlestir_komutu_gecis_ve_concat(tmp_path: Path):
     parcalar = [tmp_path / f"p{i}.mp4" for i in range(4)]
-    cmd = birlestir_komutu(parcalar, tmp_path / "tam.mp4", gecis_sonrasi=[1])
+    cmd = birlestir_komutu(
+        parcalar, tmp_path / "tam.mp4", gecis_sonrasi=[1], sureler=[2.0, 3.0, 2.0, 2.0]
+    )
     komut_str = " ".join(cmd)
-    assert "fade" in komut_str
+    assert "fade=t=out:st=2.750:d=0.25" in komut_str
+    assert "fade=t=in:st=0:d=0.25" in komut_str
     assert "concat=" in komut_str
     assert "d=0.5" in komut_str
 
@@ -108,7 +111,33 @@ def test_altyazi_komutu_utf8_ve_font(tmp_path: Path):
     komut_str = " ".join(cmd)
     assert "charenc=UTF-8" in komut_str
     assert "FontName=Noto Serif" in komut_str
-    assert "FontSize=26" in komut_str
+    assert "FontSize=14" in komut_str
+    assert "Outline=1" in komut_str
+    assert "MarginV=20" in komut_str
+
+
+@pytest.mark.skipif(not ffmpeg_var(), reason="ffmpeg yok")
+def test_altyazi_tek_tirnakli_yolda_ve_tum_turkce_harflerle(tmp_path: Path):
+    dizin = tmp_path / "Fuzuli'nin Gazeli"
+    dizin.mkdir()
+    klip = dizin / "ham.mp4"
+    srt = dizin / "alt.srt"
+    cikti = dizin / "son.mp4"
+    _renkli_klip_uret(klip, "black", "1920x1080", 24, 2.0)
+    srt.write_text(
+        "1\n00:00:00,000 --> 00:00:02,000\n"
+        "Âşıkların gönlündeki çâre: îşret, ûd, şevk, ğam, ışık, İlahî, çiğ, öz, ümit.\n",
+        encoding="utf-8",
+    )
+    sonuc = subprocess.run(
+        altyazi_gom_komutu(klip, srt, cikti),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    assert sonuc.returncode == 0, sonuc.stderr[-500:]
+    assert cikti.exists() and cikti.stat().st_size > 0
 
 
 def test_eksik_klipte_kurgu_baslamaz(tmp_path: Path):

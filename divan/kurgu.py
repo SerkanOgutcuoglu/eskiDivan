@@ -18,8 +18,18 @@ def ffmpeg_var() -> bool:
 
 
 def _ffmpeg_filtre_yolu(yol: Path) -> str:
+    # İki katmanlı ffmpeg filtre kaçışı (1: filtergraph, 2: subtitles seçeneği)
     metin = str(yol.resolve()).replace("\\", "/")
-    return metin.replace(":", r"\:").replace("'", r"\'")
+    for ozel, kacis in (
+        (":", r"\\:"),
+        ("'", r"\\\'"),
+        (",", r"\,"),
+        (";", r"\;"),
+        ("[", r"\["),
+        ("]", r"\]"),
+    ):
+        metin = metin.replace(ozel, kacis)
+    return metin
 
 
 def normalize_komutu(girdi: Path, cikti: Path, sure: float) -> list[str]:
@@ -50,7 +60,10 @@ def normalize_komutu(girdi: Path, cikti: Path, sure: float) -> list[str]:
 
 
 def birlestir_komutu(
-    parcalar: list[Path], cikti: Path, gecis_sonrasi: list[int]
+    parcalar: list[Path],
+    cikti: Path,
+    gecis_sonrasi: list[int],
+    sureler: list[float] | None = None,
 ) -> list[str]:
     cmd: list[str] = ["ffmpeg", "-y"]
     for p in parcalar:
@@ -65,6 +78,14 @@ def birlestir_komutu(
         zincir = f"[{i}:v]setpts=PTS-STARTPTS"
         if i > 0 and (i - 1) in gecis_set:
             zincir += f",fade=t=in:st=0:d={fade_sn:.2f}"
+        if (
+            i in gecis_set
+            and i < len(parcalar) - 1
+            and sureler is not None
+            and i < len(sureler)
+        ):
+            out_bas = max(0.0, sureler[i] - fade_sn)
+            zincir += f",fade=t=out:st={out_bas:.3f}:d={fade_sn:.2f}"
         zincir += f"[v{i}]"
         filtreler.append(zincir)
         sirali_etiketler.append(f"[v{i}]")
@@ -99,9 +120,11 @@ def birlestir_komutu(
 
 def altyazi_gom_komutu(girdi: Path, srt: Path, cikti: Path) -> list[str]:
     srt_kacis = _ffmpeg_filtre_yolu(srt)
+    # libass SRT varsayılan sanal tuvali 384x288'dir; 1080p'de ~3.75x ölçeklenir
+    # (FontSize=14 → ~52 px, Outline=1 → ~3.75 px, MarginV=20 → ~75 px).
     vf = (
-        f"subtitles='{srt_kacis}':charenc=UTF-8:"
-        "force_style='FontName=Noto Serif,FontSize=26,Outline=2,MarginV=60'"
+        f"subtitles=filename={srt_kacis}:charenc=UTF-8:"
+        "force_style='FontName=Noto Serif,FontSize=14,Outline=1,MarginV=20'"
     )
     return [
         "ffmpeg",
@@ -144,6 +167,7 @@ def gazel_videosu(depo: GazelDeposu, beyit_videolari: bool = True) -> Path:
     with tempfile.TemporaryDirectory() as gecici_str:
         gecici = Path(gecici_str)
         tum_parcalar: list[Path] = []
+        tum_sureler: list[float] = []
         gecis_sonrasi: list[int] = []
         beyit_parcalari: dict[str, list[Path]] = {}
 
@@ -154,14 +178,21 @@ def gazel_videosu(depo: GazelDeposu, beyit_videolari: bool = True) -> Path:
                 norm = gecici / f"norm_{cekim_id}.mp4"
                 _calistir(normalize_komutu(girdi, norm, sure))
                 tum_parcalar.append(norm)
+                tum_sureler.append(sure)
                 seg_listesi.append(norm)
             beyit_parcalari[seg.beyit_id] = seg_listesi
             if seg_idx < len(cizelge) - 1:
                 gecis_sonrasi.append(len(tum_parcalar) - 1)
 
         birlesik = gecici / "birlesik.mp4"
-        _calistir(birlestir_komutu(tum_parcalar, birlesik, gecis_sonrasi))
-        _calistir(altyazi_gom_komutu(birlesik, srt_yolu, son_video))
+        _calistir(
+            birlestir_komutu(
+                tum_parcalar, birlesik, gecis_sonrasi, sureler=tum_sureler
+            )
+        )
+        gecici_srt = gecici / "gazel.srt"
+        shutil.copy2(srt_yolu, gecici_srt)
+        _calistir(altyazi_gom_komutu(birlesik, gecici_srt, son_video))
 
         if beyit_videolari:
             for seg in cizelge:

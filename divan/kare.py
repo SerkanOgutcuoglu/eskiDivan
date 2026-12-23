@@ -20,12 +20,12 @@ def stil_metni(stil: StilKarti) -> str:
     return temel
 
 
-def karakter_referanslari(
+def _karakter_referanslari_topla(
     depo: GazelDeposu,
     plan: SahnePlani,
     llm: LLM,
     yeniden: list[str] | None = None,
-) -> dict[str, Path]:
+) -> tuple[dict[str, Path], list[str]]:
     yeniden_set = set(yeniden or [])
     sonuc: dict[str, Path] = {}
     hatalar: list[str] = []
@@ -53,8 +53,18 @@ def karakter_referanslari(
                 yeniden=bool(var_olan),
             )
         except UretimHatasi as exc:
-            hatalar.append(f"{k.id}: {exc}")
+            hatalar.append(f"{k.id} ({exc})")
 
+    return sonuc, hatalar
+
+
+def karakter_referanslari(
+    depo: GazelDeposu,
+    plan: SahnePlani,
+    llm: LLM,
+    yeniden: list[str] | None = None,
+) -> dict[str, Path]:
+    sonuc, hatalar = _karakter_referanslari_topla(depo, plan, llm, yeniden=yeniden)
     if hatalar:
         raise UretimHatasi(
             f"Bazı karakter referansları üretilemedi: {'; '.join(hatalar)}"
@@ -88,10 +98,10 @@ def kareleri_uret(
             "Onaylı sahne planı olmadan kare üretilemez.",
         )
 
-    referans_harita = karakter_referanslari(depo, plan, llm)
+    referans_harita, karakter_hatalari = _karakter_referanslari_topla(depo, plan, llm)
     yeniden_set = set(yeniden or [])
     sonuclar: list[Path] = []
-    hatalar: list[str] = []
+    hatalar: list[str] = list(karakter_hatalari)
 
     for c in plan.cekimler:
         yol = depo.kare_yolu(c.id)
@@ -100,11 +110,18 @@ def kareleri_uret(
             sonuclar.append(yol)
             continue
 
-        refs = [
-            referans_harita[kid]
+        eksik_karakter = [
+            kid
             for kid in c.karakterler
-            if kid in referans_harita and referans_harita[kid].exists()
+            if kid not in referans_harita or not referans_harita[kid].exists()
         ]
+        if eksik_karakter:
+            hatalar.append(
+                f"{c.id} (eksik karakter referansı: {', '.join(eksik_karakter)})"
+            )
+            continue
+
+        refs = [referans_harita[kid] for kid in c.karakterler]
         prompt = kare_promptu(c, plan)
         try:
             bayt = llm.gorsel_uret(prompt, refs, oge_id=c.id)

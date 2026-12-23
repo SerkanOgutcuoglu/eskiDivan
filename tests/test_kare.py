@@ -130,3 +130,36 @@ def test_stil_yasaklari_prompta_girer():
     assert "avoid:" in metin.lower()
     assert "Kutsal figür tasviri yok" in metin
     assert "Scene for b01-c1" in kare_promptu(plan.cekimler[0], plan)
+
+
+def test_bir_karakter_hatasi_ilgisiz_kareleri_engellemez(tmp_path: Path):
+    depo = GazelDeposu(tmp_path, "g1")
+    k1 = KarakterKarti(id="saki", ad="Sâkî", tarif="Meclis sunucusu")
+    k2 = KarakterKarti(id="asik", ad="Âşık", tarif="Genç şair")
+    plan = _plan(
+        cekimler=[
+            _cekim("b01-c1", karakterler=["saki"]),
+            _cekim("b01-c2", karakterler=["asik"]),
+            _cekim("b01-c3", karakterler=[]),
+        ],
+        karakterler=[k1, k2],
+    )
+    depo.yaz("sahne_onayli.json", plan)
+
+    # 1. karakter (saki) hata, 2. karakter (asik) başarılı, sonraki kareler başarılı
+    llm = FakeLLM(
+        gorsel_yanitlar=[
+            UretimHatasi("[saki] güvenlik filtresi"),
+            PNG_1x1,
+            PNG_1x1,
+            PNG_1x1,
+        ]
+    )
+    with pytest.raises(UretimHatasi) as exc:
+        kareleri_uret(depo, llm)
+    assert "saki" in str(exc.value)
+    assert "b01-c1" in str(exc.value)
+    assert not depo.kare_yolu("b01-c1").exists()
+    assert depo.kare_yolu("b01-c2").exists()
+    assert depo.kare_yolu("b01-c3").exists()
+

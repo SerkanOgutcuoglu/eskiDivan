@@ -1,7 +1,7 @@
 """Hoca inceleme tablosu satırları ve onay kapısı."""
 
 from divan.models import Gazel, GazelSerhi, InceKayit, InceTuru, SahnePlani
-from divan.store import GazelDeposu
+from divan.store import GazelDeposu, ZatenVar
 
 BASLIK: list[str] = ["oge_id", "metin", "oneri", "onay", "duzeltme"]
 
@@ -142,7 +142,38 @@ def _eksikleri_bul(
     return eksikler
 
 
+def satirlari_birlestir(
+    yeni_satirlar: list[list[str]], mevcut_satirlar: list[list[str]]
+) -> list[list[str]]:
+    """Önerisi değişmeyen satırlardaki önceki onayları korur, yenilenenleri boşaltır."""
+    mevcut_harita: dict[str, list[str]] = {}
+    for i, satir in enumerate(mevcut_satirlar):
+        if not satir or (i == 0 and satir[0].strip() == BASLIK[0]):
+            continue
+        mevcut_harita[satir[0].strip()] = satir
+
+    sonuc: list[list[str]] = []
+    for i, satir in enumerate(yeni_satirlar):
+        kopya = list(satir)
+        if i == 0 and kopya and kopya[0].strip() == BASLIK[0]:
+            sonuc.append(kopya)
+            continue
+        eski = mevcut_harita.get(kopya[0].strip()) if kopya else None
+        if eski is not None and len(eski) > 2 and len(kopya) > 2 and eski[2] == kopya[2]:
+            eski_onay = eski[3] if len(eski) > 3 else ""
+            eski_duz = eski[4].strip() if len(eski) > 4 else ""
+            if _onay_coz(eski_onay) is True and not eski_duz:
+                while len(kopya) < 5:
+                    kopya.append("")
+                kopya[3] = eski_onay
+                kopya[4] = ""
+        sonuc.append(kopya)
+    return sonuc
+
+
 def onayla_serh(depo: GazelDeposu, kayitlar: list[InceKayit]) -> GazelSerhi:
+    if (depo.dizin / "serh_onayli.json").exists():
+        raise ZatenVar(f"Şerh zaten onaylı: {depo.dizin / 'serh_onayli.json'}")
     serhi = depo.oku("serh.json", GazelSerhi)
     if serhi is None:
         raise OnayEksik(["serh.json"], "Önce şerh üretilmeli (serh.json yok).")
@@ -156,6 +187,8 @@ def onayla_serh(depo: GazelDeposu, kayitlar: list[InceKayit]) -> GazelSerhi:
 
 
 def onayla_sahne(depo: GazelDeposu, kayitlar: list[InceKayit]) -> SahnePlani:
+    if (depo.dizin / "sahne_onayli.json").exists():
+        raise ZatenVar(f"Sahne planı zaten onaylı: {depo.dizin / 'sahne_onayli.json'}")
     plan = depo.oku("sahne.json", SahnePlani)
     if plan is None:
         raise OnayEksik(["sahne.json"], "Önce sahne planı üretilmeli (sahne.json yok).")
